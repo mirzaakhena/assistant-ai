@@ -1,0 +1,36 @@
+{
+  "name": "@assistant-ai/ai-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LangGraph AI Engine with MCP Integration",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "clean": "rimraf dist *.tsbuildinfo",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/index.js",
+    "test:simple": "node dist/test-simple.js",
+    "test:standalone": "node dist/test-standalone.js"
+  },
+  "dependencies": {
+    "@langchain/anthropic": "^0.3.31",
+    "@langchain/core": "^0.3.78",
+    "@langchain/langgraph": "^0.4.9",
+    "@langchain/mcp-adapters": "^0.6.0",
+    "@langchain/ollama": "^0.2.4",
+    "@langchain/openai": "^0.6.16",
+    "@modelcontextprotocol/sdk": "^1.0.4",
+    "dotenv": "^16.4.5",
+    "pino": "^9.5.0",
+    "pino-pretty": "^13.0.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "rimraf": "^5.0.5",
+    "typescript": "^5.3.3"
+  }
+}

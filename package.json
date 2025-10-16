@@ -1,0 +1,31 @@
+{
+  "name": "assistant-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI Personal Assistant with WhatsApp integration using MCP and LangGraph",
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev": "pnpm -r --parallel dev",
+    "clean": "pnpm -r clean && rimraf node_modules",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "keywords": [
+    "ai",
+    "whatsapp",
+    "mcp",
+    "langgraph",
+    "assistant",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=18.0.0",
+    "pnpm": ">=8.0.0"
+  },
+  "packageManager": "pnpm@8.15.0",
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "rimraf": "^5.0.5",
+    "typescript": "^5.3.3"
+  }
+}

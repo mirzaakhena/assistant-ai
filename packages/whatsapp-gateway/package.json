@@ -1,0 +1,33 @@
+{
+  "name": "@assistant-ai/whatsapp-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WhatsApp MCP Server for AI Assistant",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "clean": "rimraf dist *.tsbuildinfo",
+    "cleanup:session": "rimraf .wwebjs_auth",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/index.js",
+    "test:standalone": "node dist/test-standalone.js",
+    "test:interactive": "node dist/test-interactive.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.4",
+    "whatsapp-web.js": "^1.25.0",
+    "qrcode-terminal": "^0.12.0",
+    "pino": "^9.5.0",
+    "pino-pretty": "^13.0.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/qrcode-terminal": "^0.12.2",
+    "rimraf": "^5.0.5",
+    "typescript": "^5.3.3"
+  }
+}
