@@ -39,6 +39,7 @@ export interface WhatsAppContact {
 export class WhatsAppClient {
   private client: any;
   private isReady: boolean = false;
+  private pendingMessages: WhatsAppMessage[] = [];
 
   constructor() {
     this.client = new Client({
@@ -85,7 +86,25 @@ export class WhatsAppClient {
     });
 
     this.client.on('message', async (message: any) => {
-      logger.debug({ from: message.from, body: message.body }, 'Received message');
+      // Ignore messages from self
+      if (message.fromMe) {
+        return;
+      }
+
+      logger.info({ from: message.from, body: message.body }, 'Received incoming message');
+
+      // Store message in queue for AI Engine to process
+      const whatsappMessage: WhatsAppMessage = {
+        id: message.id.id,
+        from: message.from,
+        to: message.to,
+        body: message.body,
+        timestamp: message.timestamp,
+        fromMe: message.fromMe,
+      };
+
+      this.pendingMessages.push(whatsappMessage);
+      logger.debug({ queueSize: this.pendingMessages.length }, 'Message added to queue');
     });
   }
 
@@ -180,6 +199,14 @@ export class WhatsAppClient {
       number: contact.number,
       isMyContact: contact.isMyContact,
     }));
+  }
+
+  getPendingMessages(): WhatsAppMessage[] {
+    // Get all pending messages and clear the queue
+    const messages = [...this.pendingMessages];
+    this.pendingMessages = [];
+    logger.debug({ count: messages.length }, 'Retrieved pending messages');
+    return messages;
   }
 
   async destroy(): Promise<void> {

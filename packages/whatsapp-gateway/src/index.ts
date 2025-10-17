@@ -17,7 +17,8 @@ import {
   sendMessageTool,
   getMessagesTool,
   getChatsTool,
-  searchContactsTool
+  searchContactsTool,
+  getPendingMessagesTool
 } from './tools.js';
 
 // Initialize WhatsApp client
@@ -44,6 +45,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       getMessagesTool,
       getChatsTool,
       searchContactsTool,
+      getPendingMessagesTool,
     ],
   };
 });
@@ -107,6 +109,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             {
               type: 'text',
               text: JSON.stringify(contacts, null, 2),
+            },
+          ],
+        };
+      }
+
+      case 'get_pending_messages': {
+        const messages = whatsappClient.getPendingMessages();
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(messages, null, 2),
             },
           ],
         };

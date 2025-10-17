@@ -70,3 +70,12 @@ export const searchContactsTool = {
     required: ['query'],
   },
 };
+
+export const getPendingMessagesTool = {
+  name: 'get_pending_messages',
+  description: 'Get pending incoming messages that need to be processed and replied to. This retrieves and clears the queue.',
+  inputSchema: {
+    type: 'object',
+    properties: {},
+  },
+};

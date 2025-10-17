@@ -24,6 +24,8 @@ export class AgentOrchestrator {
   private mcpClient: MultiServerMCPClient | null = null;
   private agent: any = null;
   private llm: BaseChatModel | null = null;
+  private messageLoopActive: boolean = false;
+  private messageLoopInterval: NodeJS.Timeout | null = null;
 
   async initialize() {
     logger.info('Initializing MCP Client...');
@@ -165,8 +167,113 @@ export class AgentOrchestrator {
     }
   }
 
+  async getPendingMessages(): Promise<any[]> {
+    if (!this.agent) {
+      throw new Error('Agent not initialized');
+    }
+
+    try {
+      // Call get_pending_messages tool
+      const result = await this.agent.invoke({
+        messages: [new HumanMessage('__INTERNAL__: Get pending WhatsApp messages using get_pending_messages tool')],
+      });
+
+      // Extract messages from tool response
+      const lastMessage = result.messages[result.messages.length - 1];
+
+      // Look for tool calls in messages
+      for (const msg of result.messages) {
+        if (msg.tool_calls && msg.tool_calls.length > 0) {
+          // Find tool result
+          for (const toolMsg of result.messages) {
+            if (toolMsg.name === 'get_pending_messages' && toolMsg.content) {
+              try {
+                const messages = JSON.parse(toolMsg.content);
+                return Array.isArray(messages) ? messages : [];
+              } catch {
+                return [];
+              }
+            }
+          }
+        }
+      }
+
+      return [];
+    } catch (error) {
+      logger.error({ error }, 'Error getting pending messages');
+      return [];
+    }
+  }
+
+  async handleIncomingMessage(message: any): Promise<void> {
+    try {
+      logger.info({ from: message.from, body: message.body }, 'Handling incoming message');
+
+      // Process message with AI
+      const userMessage = message.body;
+      const response = await this.processMessage(userMessage);
+
+      // Send reply back
+      await this.agent.invoke({
+        messages: [new HumanMessage(`Send WhatsApp message to ${message.from}: "${response}"`)],
+      });
+
+      logger.info({ from: message.from, response }, 'Reply sent successfully');
+
+    } catch (error) {
+      logger.error({ error, message }, 'Error handling incoming message');
+    }
+  }
+
+  startMessageLoop(intervalMs: number = 3000): void {
+    if (this.messageLoopActive) {
+      logger.warn('Message loop already active');
+      return;
+    }
+
+    logger.info({ intervalMs }, 'Starting message loop');
+    this.messageLoopActive = true;
+
+    this.messageLoopInterval = setInterval(async () => {
+      try {
+        const messages = await this.getPendingMessages();
+
+        if (messages.length > 0) {
+          logger.info({ count: messages.length }, 'Processing pending messages');
+
+          for (const message of messages) {
+            await this.handleIncomingMessage(message);
+          }
+        }
+      } catch (error) {
+        logger.error({ error }, 'Error in message loop');
+      }
+    }, intervalMs);
+
+    logger.info('Message loop started');
+  }
+
+  stopMessageLoop(): void {
+    if (!this.messageLoopActive) {
+      return;
+    }
+
+    logger.info('Stopping message loop');
+    this.messageLoopActive = false;
+
+    if (this.messageLoopInterval) {
+      clearInterval(this.messageLoopInterval);
+      this.messageLoopInterval = null;
+    }
+
+    logger.info('Message loop stopped');
+  }
+
   async shutdown() {
     logger.info('Shutting down agent orchestrator...');
+
+    // Stop message loop first
+    this.stopMessageLoop();
 
     if (this.mcpClient) {
       // MCP client cleanup if needed
