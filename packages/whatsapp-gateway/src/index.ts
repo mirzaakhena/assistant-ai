@@ -158,6 +158,14 @@ async function main() {
 }
 
 main().catch((error) => {
-  logger.error({ error }, 'Fatal error starting server');
+  // Better error logging - extract useful information
+  const errorInfo = {
+    message: error instanceof Error ? error.message : String(error),
+    stack: error instanceof Error ? error.stack : undefined,
+    name: error instanceof Error ? error.name : undefined,
+  };
+
+  logger.error(errorInfo, 'Fatal error starting server');
+  console.error('Full error details:', error);
   process.exit(1);
 });

@@ -12,6 +12,7 @@ import { BaseMessage, HumanMessage } from '@langchain/core/messages';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { logger } from './logger.js';
 import { SYSTEM_PROMPT } from './prompts.js';
+import { SessionManager } from './session-manager.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -24,6 +25,8 @@ export class AgentOrchestrator {
   private mcpClient: MultiServerMCPClient | null = null;
   private agent: any = null;
   private llm: BaseChatModel | null = null;
+  private sessionManager: SessionManager | null = null;
+  private tools: any[] = [];
   private messageLoopActive: boolean = false;
   private messageLoopInterval: NodeJS.Timeout | null = null;
 
@@ -90,19 +93,19 @@ export class AgentOrchestrator {
 
     logger.info('Getting MCP tools...');
     logger.info('Note: This will spawn WhatsApp MCP server. QR code will appear if not authenticated.');
-    logger.info('Connection timeout: 60 seconds. Please wait...');
+    logger.info('Connection timeout: 90 seconds. Please scan QR code if prompted...');
 
     // Get tools from MCP servers
-    let tools;
     try {
-      tools = await this.mcpClient.getTools();
-      logger.info({ toolCount: tools.length }, 'MCP tools loaded');
+      this.tools = await this.mcpClient.getTools();
+      logger.info({ toolCount: this.tools.length }, 'MCP tools loaded');
     } catch (error) {
       logger.error({ error }, 'Failed to get MCP tools');
       logger.error('Possible issues:');
-      logger.error('1. WhatsApp gateway already running (stop it first)');
-      logger.error('2. WhatsApp QR code timeout (scan within 60 seconds)');
+      logger.error('1. WhatsApp gateway already running - check: ps aux | grep whatsapp-gateway');
+      logger.error('2. WhatsApp QR code timeout (scan within 90 seconds)');
       logger.error('3. Chrome/Chromium not installed');
+      logger.error('4. Corrupted session - from project root run: rm -rf packages/whatsapp-gateway/.wwebjs_auth');
       throw error;
     }
 
@@ -111,33 +114,62 @@ export class AgentOrchestrator {
     // Create LangGraph ReAct agent
     this.agent = createReactAgent({
       llm: this.llm,
-      tools,
+      tools: this.tools,
       messageModifier: SYSTEM_PROMPT,
     });
+
+    // Initialize Session Manager
+    logger.info('Initializing Session Manager...');
+    this.sessionManager = new SessionManager();
 
     logger.info('Agent orchestrator initialized');
   }
 
-  async processMessage(message: string): Promise<string> {
+  async processMessage(message: string, chatId?: string): Promise<string> {
     if (!this.agent) {
       throw new Error('Agent not initialized');
     }
+    if (!this.sessionManager) {
+      throw new Error('Session manager not initialized');
+    }
 
-    logger.info({ message }, 'Processing message');
+    logger.debug({ messageLength: message.length, chatId }, 'Processing message with AI');
 
     try {
+      // Get or create session for this chat
+      let messagesToSend: BaseMessage[];
+
+      if (chatId) {
+        // Add user message to session
+        this.sessionManager.addUserMessage(chatId, message);
+
+        // Get full conversation history
+        const sessionMessages = this.sessionManager.getMessages(chatId);
+        messagesToSend = sessionMessages;
+
+        logger.debug({ chatId, historyLength: sessionMessages.length }, 'Using session history');
+      } else {
+        // No chatId provided - stateless mode (for testing)
+        messagesToSend = [new HumanMessage(message)];
+      }
+
       const response = await this.agent.invoke({
-        messages: [new HumanMessage(message)],
+        messages: messagesToSend,
       });
 
       const lastMessage = response.messages[response.messages.length - 1];
       const responseText = lastMessage.content;
 
-      logger.info({ response: responseText }, 'Message processed');
+      // Save AI response to session
+      if (chatId) {
+        this.sessionManager.addAIMessage(chatId, responseText);
+      }
+
+      logger.debug({ responseLength: responseText.length, chatId }, 'AI response generated');
       return responseText;
 
     } catch (error) {
-      logger.error({ error }, 'Error processing message');
+      logger.error({ error, chatId }, 'Error processing message');
       throw error;
     }
   }
@@ -168,37 +200,38 @@ export class AgentOrchestrator {
   }
 
   async getPendingMessages(): Promise<any[]> {
-    if (!this.agent) {
-      throw new Error('Agent not initialized');
+    if (!this.tools || this.tools.length === 0) {
+      throw new Error('Tools not initialized');
     }
 
     try {
-      // Call get_pending_messages tool
-      const result = await this.agent.invoke({
-        messages: [new HumanMessage('__INTERNAL__: Get pending WhatsApp messages using get_pending_messages tool')],
-      });
-
-      // Extract messages from tool response
-      const lastMessage = result.messages[result.messages.length - 1];
-
-      // Look for tool calls in messages
-      for (const msg of result.messages) {
-        if (msg.tool_calls && msg.tool_calls.length > 0) {
-          // Find tool result
-          for (const toolMsg of result.messages) {
-            if (toolMsg.name === 'get_pending_messages' && toolMsg.content) {
-              try {
-                const messages = JSON.parse(toolMsg.content);
-                return Array.isArray(messages) ? messages : [];
-              } catch {
-                return [];
-              }
-            }
-          }
-        }
+      // Find the get_pending_messages tool
+      const getPendingMessagesTool = this.tools.find((tool: any) => tool.name === 'get_pending_messages');
+      if (!getPendingMessagesTool) {
+        throw new Error('get_pending_messages tool not found');
       }
 
-      return [];
+      // Call the tool directly (no need to invoke the AI agent)
+      const result = await getPendingMessagesTool.invoke({});
+
+      // Parse the result - it could be a string or an object
+      let messages: any;
+      if (typeof result === 'string') {
+        try {
+          messages = JSON.parse(result);
+        } catch {
+          logger.warn({ result }, 'Failed to parse pending messages result');
+          return [];
+        }
+      } else if (result && typeof result === 'object') {
+        // If it's already an object, use it directly
+        messages = result;
+      } else {
+        logger.warn({ result }, 'Unexpected result type from get_pending_messages');
+        return [];
+      }
+
+      return Array.isArray(messages) ? messages : [];
     } catch (error) {
       logger.error({ error }, 'Error getting pending messages');
       return [];
@@ -207,21 +240,35 @@ export class AgentOrchestrator {
 
   async handleIncomingMessage(message: any): Promise<void> {
     try {
-      logger.info({ from: message.from, body: message.body }, 'Handling incoming message');
+      logger.info({
+        from: message.from,
+        preview: message.body.substring(0, 50) + (message.body.length > 50 ? '...' : '')
+      }, 'Processing incoming message');
 
-      // Process message with AI
+      // Process message with AI (with session context)
       const userMessage = message.body;
-      const response = await this.processMessage(userMessage);
+      const chatId = message.from; // Use WhatsApp chat ID as session ID
+      const response = await this.processMessage(userMessage, chatId);
 
-      // Send reply back
-      await this.agent.invoke({
-        messages: [new HumanMessage(`Send WhatsApp message to ${message.from}: "${response}"`)],
+      // Find and invoke send_message tool directly
+      const sendMessageTool = this.tools.find((tool: any) => tool.name === 'send_message');
+      if (!sendMessageTool) {
+        throw new Error('send_message tool not found');
+      }
+
+      // Call send_message tool directly
+      await sendMessageTool.invoke({
+        phoneNumber: message.from,
+        message: response,
       });
 
-      logger.info({ from: message.from, response }, 'Reply sent successfully');
+      logger.info({
+        from: message.from,
+        responseLength: response.length
+      }, 'Reply sent successfully');
 
     } catch (error) {
-      logger.error({ error, message }, 'Error handling incoming message');
+      logger.error({ error, from: message.from }, 'Error handling incoming message');
     }
   }
 
@@ -275,6 +322,14 @@ export class AgentOrchestrator {
     // Stop message loop first
     this.stopMessageLoop();
 
+    // Log session statistics before shutdown
+    if (this.sessionManager) {
+      const stats = this.sessionManager.getStatistics();
+      logger.info({ stats }, 'Session statistics at shutdown');
+      this.sessionManager.clearAllSessions();
+      this.sessionManager = null;
+    }
+
     if (this.mcpClient) {
       // MCP client cleanup if needed
       this.mcpClient = null;
@@ -284,5 +339,12 @@ export class AgentOrchestrator {
     this.llm = null;
 
     logger.info('Agent orchestrator shut down');
+  }
+
+  /**
+   * Get session manager for advanced operations
+   */
+  getSessionManager(): SessionManager | null {
+    return this.sessionManager;
   }
 }

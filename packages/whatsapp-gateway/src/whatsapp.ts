@@ -6,8 +6,14 @@
 import WhatsAppWebJS from 'whatsapp-web.js';
 import qrcode from 'qrcode-terminal';
 import { logger } from './logger.js';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
 const { Client, LocalAuth } = WhatsAppWebJS;
+
+// Get the directory where this file is located
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 export interface WhatsAppMessage {
   id: string;
@@ -42,9 +48,13 @@ export class WhatsAppClient {
   private pendingMessages: WhatsAppMessage[] = [];
 
   constructor() {
+    // Use absolute path for auth data to ensure consistency regardless of CWD
+    // Auth data stored in whatsapp-gateway directory
+    const authDataPath = path.resolve(__dirname, '../.wwebjs_auth');
+
     this.client = new Client({
       authStrategy: new LocalAuth({
-        dataPath: './.wwebjs_auth',
+        dataPath: authDataPath,
       }),
       puppeteer: {
         headless: true,
@@ -52,13 +62,18 @@ export class WhatsAppClient {
       },
     });
 
+    logger.info({ authDataPath }, 'WhatsApp auth data path');
     this.setupEventHandlers();
   }
 
   private setupEventHandlers() {
     this.client.on('qr', (qr: any) => {
       logger.info('QR Code received, scan with your WhatsApp:');
-      qrcode.generate(qr, { small: true });
+      // Generate QR code to a string and log to stderr (safe for MCP stdio)
+      qrcode.generate(qr, { small: true }, (qrCode) => {
+        // Output to stderr via console.error (doesn't interfere with MCP stdout)
+        console.error(qrCode);
+      });
     });
 
     this.client.on('ready', () => {
@@ -91,7 +106,7 @@ export class WhatsAppClient {
         return;
       }
 
-      logger.info({ from: message.from, body: message.body }, 'Received incoming message');
+      logger.debug({ from: message.from, body: message.body }, 'Received incoming message');
 
       // Store message in queue for AI Engine to process
       const whatsappMessage: WhatsAppMessage = {
@@ -112,10 +127,18 @@ export class WhatsAppClient {
     logger.info('Initializing WhatsApp client...');
     await this.client.initialize();
 
-    // Wait for client to be ready
+    // Wait for client to be ready with timeout (90 seconds)
+    const timeout = 90000; // 90 seconds to scan QR code
+    const startTime = Date.now();
+
     while (!this.isReady) {
+      if (Date.now() - startTime > timeout) {
+        throw new Error('WhatsApp client initialization timeout. Please ensure you scan the QR code within 90 seconds.');
+      }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
+
+    logger.info('WhatsApp client initialized and ready');
   }
 
   async sendMessage(phoneNumber: string, message: string): Promise<void> {
@@ -129,7 +152,7 @@ export class WhatsAppClient {
       : `${phoneNumber.replace(/\D/g, '')}@c.us`;
 
     await this.client.sendMessage(chatId, message);
-    logger.info({ chatId, message }, 'Message sent');
+    logger.debug({ chatId, messageLength: message.length }, 'Message sent to WhatsApp');
   }
 
   async getMessages(phoneNumber: string, limit: number = 10): Promise<WhatsAppMessage[]> {
